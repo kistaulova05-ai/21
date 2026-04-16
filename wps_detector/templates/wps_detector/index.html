@@ -83,7 +83,6 @@
   <div class="container-fluid px-4">
     <span class="navbar-brand">
       <i class="bi bi-shield-exclamation me-2 text-danger"></i>WPS Attack Detector
-      <span class="ms-2 threshold-badge">Порог блокировки: {{ block_threshold }} попыток</span>
     </span>
     <div class="d-flex align-items-center gap-3">
       <span class="text-muted small"><span class="pulse-dot"></span>ЛР_2: анализ активен</span>
@@ -166,7 +165,7 @@
   <div class="row g-3 mb-3">
     <div class="col-md-4">
       <div class="chart-card h-100">
-        <div class="chart-title"><i class="bi bi-pie-chart me-1"></i>Круговая диаграмма статусов (ЛР_2)</div>
+        <div class="chart-title"><i class="bi bi-pie-chart me-1"></i>Круговая диаграмма статусов</div>
         <div style="position:relative;height:270px;">
           <canvas id="statusPieChart"></canvas>
         </div>
@@ -174,7 +173,7 @@
     </div>
     <div class="col-md-8">
       <div class="chart-card h-100">
-        <div class="chart-title"><i class="bi bi-bar-chart me-1"></i>Гистограмма неудачных попыток по MAC (ЛР_2)</div>
+        <div class="chart-title"><i class="bi bi-bar-chart me-1"></i>Гистограмма неудачных попыток по MAC</div>
         <div style="position:relative;height:270px;">
           <canvas id="failedAttemptsChart"></canvas>
         </div>
@@ -197,7 +196,7 @@
   <!-- MAIN TABLE (из ЛР_2: MAC, SSID, PIN, Время, Статус, Блок) -->
   <div class="chart-card mb-4">
     <div class="section-title">
-      <i class="bi bi-table me-2"></i>ОТЧЁТ: Обнаружение WPS атак — детальная таблица (ЛР_2)
+      <i class="bi bi-table me-2"></i>ОТЧЁТ
     </div>
     <div class="table-responsive">
       <table class="table table-dark table-hover align-middle mb-0">
