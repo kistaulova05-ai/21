@@ -1,262 +1,273 @@
 """
-Модуль обнаружения WPS-атак (из ЛР_2).
+Модуль обнаружения WPS-атак — ЛР_2 (оригинальный код).
 
-Содержит алгоритмы обнаружения атак на WPS-протокол:
-  - Брутфорс PIN-кодов
-  - Pixie Dust атаки
-  - NULL PIN атаки
-  - Аномальная активность по порогам попыток
+Содержит алгоритмы анализа WPS-атак: подсчёт неудачных попыток,
+определение заблокированных устройств, построение отчёта.
 """
 
+import json
+import os
 import re
-from datetime import datetime, timedelta
-from typing import Optional
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import numpy as np
+import pandas as pd
+
+# ──────────────────────────────────────────────────────────────
+# Константы (из ЛР_2)
+# ──────────────────────────────────────────────────────────────
+
+BLOCK_THRESHOLD = int(os.environ.get("BLOCK_THRESHOLD", "5"))
+LOG_FILE        = "1.json"
+FAILED_LOG_FILE = "2.json"
+CHART_FILE      = os.path.join(os.path.dirname(os.path.dirname(__file__)), "report.png")
 
 
 # ──────────────────────────────────────────────────────────────
-# Константы порогов из ЛР_2
+# Функции из ЛР_2 (оригинал)
 # ──────────────────────────────────────────────────────────────
 
-BRUTE_FORCE_THRESHOLD = 10       # Количество неудачных попыток за TIME_WINDOW
-TIME_WINDOW_MINUTES = 5          # Окно времени для анализа (минут)
-SUSPICIOUS_THRESHOLD = 5         # Порог для «подозрительного» статуса
-PIXIE_DUST_SIGNALS = [           # Сигнатуры Pixie Dust атаки
-    'M3 timeout', 'nonce mismatch', 'PKE error',
-]
-NULL_PIN_PATTERN = r'^0{8}$'     # Шаблон NULL PIN
+def load_attempts(path: str = None) -> list:
+    """Загрузка списка попыток подключения из JSON-файла."""
+    filepath = path or os.path.join(os.path.dirname(os.path.dirname(__file__)), LOG_FILE)
+    try:
+        with open(filepath, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+    except json.JSONDecodeError:
+        return []
 
 
-# ──────────────────────────────────────────────────────────────
-# Класс анализатора WPS (из ЛР_2)
-# ──────────────────────────────────────────────────────────────
+def _resettable_fails(success_series):
+    """Счётчик неудачных попыток с обнулением после успешного подключения."""
+    counts, count = [], 0
+    for s in success_series:
+        if s:
+            count = 0
+        else:
+            count += 1
+        counts.append(count)
+    return counts
 
-class WPSAttackAnalyzer:
+
+def analyze(attempts: list):
     """
-    Анализатор трафика для обнаружения атак на WPS.
+    Анализ попыток подключения (из ЛР_2).
 
-    Реализует методы из ЛР_2 для определения типа и статуса атаки
-    на основе собранных событий.
+    Возвращает (df, fails, blocked):
+      df      – DataFrame с колонками mac, ssid, pin_tried, timestamp, Статус, Блок
+      fails   – Series: mac → число неудач
+      blocked – set MAC-адресов, превысивших порог
     """
+    if not attempts:
+        empty = pd.DataFrame(columns=["mac", "ssid", "pin_tried", "timestamp", "success"])
+        return empty, pd.Series(dtype=int), set()
 
-    def __init__(self):
-        self.brute_force_threshold = BRUTE_FORCE_THRESHOLD
-        self.time_window = TIME_WINDOW_MINUTES
-        self.suspicious_threshold = SUSPICIOUS_THRESHOLD
+    df = pd.DataFrame(attempts)
+    df["Статус"] = df["success"].map({True: "УСПЕШНО", False: "НЕУДАЧА"})
+    df = df.sort_values("timestamp").reset_index(drop=True)
 
-    def detect_attack_type(self, event_data: dict) -> str:
-        """
-        Определяет тип WPS-атаки по данным события.
+    df["fail_so_far"] = df.groupby("mac", group_keys=False).apply(
+        lambda g: pd.Series(_resettable_fails(g["success"]), index=g.index),
+        include_groups=False
+    )
 
-        Параметры:
-          event_data – словарь с полями: pin_tried, notes, success
+    df["Блок"] = df["fail_so_far"].apply(
+        lambda x: "ЗАБЛОКИРОВАН" if x >= BLOCK_THRESHOLD else "-"
+    )
 
-        Возвращает строку с типом атаки: 'pin_attempt', 'brute_force',
-        'pixie_dust', 'null_pin', 'success'.
-        """
-        if event_data.get('success'):
-            return 'success'
+    fails = (
+        df[df["success"] == False]
+        .groupby("mac")
+        .size()
+        .rename("fail_count")
+    )
 
-        pin = event_data.get('pin_tried', '')
-        notes = event_data.get('notes', '')
+    blocked = set(
+        df.groupby("mac")["fail_so_far"]
+        .max()
+        .pipe(lambda s: s[s >= BLOCK_THRESHOLD])
+        .index
+    )
 
-        # Проверка NULL PIN (алгоритм из ЛР_2, раздел 3.1)
-        if re.match(NULL_PIN_PATTERN, pin):
-            return 'null_pin'
+    return df, fails, blocked
 
-        # Проверка Pixie Dust по сигнатурам (раздел 3.2)
-        for signal in PIXIE_DUST_SIGNALS:
-            if signal.lower() in notes.lower():
-                return 'pixie_dust'
 
-        return 'pin_attempt'
+def save_failed_attempts(df: pd.DataFrame, path: str = None):
+    """Сохранение неудачных попыток подключения в JSON-файл."""
+    out_path = path or os.path.join(os.path.dirname(os.path.dirname(__file__)), FAILED_LOG_FILE)
+    failed = df[df["success"] == False][["mac", "ssid", "pin_tried", "timestamp"]].copy()
+    records = failed.to_dict(orient="records")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(records, f, ensure_ascii=False, indent=2)
 
-    def classify_device_status(self, failed_attempts: int, recent_events: list) -> str:
-        """
-        Классифицирует статус устройства по числу неудачных попыток.
 
-        Алгоритм из ЛР_2, раздел 4:
-          0–4 попытки → safe
-          5–9 попыток → suspicious
-          ≥10 попыток за TIME_WINDOW_MINUTES → attacking
-          Заблокировано администратором → blocked
-
-        Возвращает: 'safe', 'suspicious', 'attacking', 'blocked'.
-        """
-        now = datetime.utcnow()
-        window_start = now - timedelta(minutes=self.time_window)
-
-        recent_failures = sum(
-            1 for ev in recent_events
-            if not ev.get('success', False)
-            and ev.get('timestamp', now) >= window_start
-        )
-
-        if recent_failures >= self.brute_force_threshold:
-            return 'attacking'
-        if failed_attempts >= self.suspicious_threshold:
-            return 'suspicious'
-        if failed_attempts == 0:
-            return 'safe'
-        return 'suspicious'
-
-    def analyze_pin_sequence(self, pins: list) -> dict:
-        """
-        Анализирует последовательность испытанных PIN-кодов.
-
-        Из ЛР_2, раздел 5: определяет, является ли последовательность
-        полным перебором (брутфорс) или целенаправленной атакой.
-
-        Возвращает словарь:
-          {
-            'is_sequential': bool,   # Последовательный перебор
-            'unique_count': int,     # Число уникальных PIN
-            'total_count': int,      # Всего попыток
-            'attack_type': str,      # Тип атаки
-          }
-        """
-        unique_pins = list(set(pins))
-        total = len(pins)
-        unique = len(unique_pins)
-
-        is_sequential = False
-        if unique > 1:
-            sorted_pins = sorted(int(p) for p in unique_pins if p.isdigit())
-            diffs = [sorted_pins[i+1] - sorted_pins[i] for i in range(len(sorted_pins)-1)]
-            is_sequential = all(d == 1 for d in diffs) if diffs else False
-
-        attack_type = 'brute_force' if is_sequential else 'pin_attempt'
-        if unique == 1 and re.match(NULL_PIN_PATTERN, unique_pins[0] if unique_pins else ''):
-            attack_type = 'null_pin'
-
+def get_summary_stats(df: pd.DataFrame, fails: pd.Series, blocked: set) -> dict:
+    """
+    Формирует сводную статистику для дашборда.
+    Возвращает словарь с метриками из ЛР_2.
+    """
+    if df.empty:
         return {
-            'is_sequential': is_sequential,
-            'unique_count': unique,
-            'total_count': total,
-            'attack_type': attack_type,
+            "total_attempts": 0,
+            "unique_macs": 0,
+            "blocked_count": 0,
+            "active_count": 0,
+            "mean_fails": 0.0,
+            "max_fails": 0,
+            "blocked_macs": [],
         }
 
-    @staticmethod
-    def is_valid_mac(mac: str) -> bool:
-        """Проверяет формат MAC-адреса (из ЛР_2, раздел 2)."""
-        pattern = r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'
-        return bool(re.match(pattern, mac))
+    macs = df["mac"].unique().tolist()
+    fail_vals = np.array([fails.get(m, 0) for m in macs])
 
-    @staticmethod
-    def extract_vendor(mac: str) -> str:
-        """
-        Определяет производителя по OUI-части MAC-адреса.
-        Упрощённая таблица из ЛР_2.
-        """
-        oui_table = {
-            'A4:C3:F0': 'Apple Inc.',
-            'B8:27:EB': 'Raspberry Pi Foundation',
-            'D8:BB:C1': 'ASUSTek Computer',
-            'FC:FB:FB': 'Cisco Systems',
-            '00:1A:2B': 'Generic Device',
-            'AA:BB:CC': 'Unknown Vendor',
-            '11:22:33': 'TP-Link Technologies',
-            '44:55:66': 'D-Link Corporation',
-        }
-        prefix = mac[:8].upper()
-        return oui_table.get(prefix, 'Неизвестный производитель')
+    blocked_list = [
+        {"mac": mac, "fails": int(fails.get(mac, 0))}
+        for mac in blocked
+    ]
+
+    return {
+        "total_attempts": len(df),
+        "unique_macs": df["mac"].nunique(),
+        "blocked_count": len(blocked),
+        "active_count": len(macs) - len(blocked),
+        "mean_fails": float(np.mean(fail_vals)) if len(fail_vals) else 0.0,
+        "max_fails": int(np.max(fail_vals)) if len(fail_vals) else 0,
+        "blocked_macs": blocked_list,
+    }
+
+
+def get_fails_by_mac(df: pd.DataFrame, fails: pd.Series, blocked: set) -> list:
+    """
+    Возвращает список устройств с числом неудач и статусом.
+    Используется для гистограммы дашборда.
+    """
+    if df.empty:
+        return []
+
+    total = df.groupby("mac").size().rename("total")
+    result = []
+    for mac in df["mac"].unique():
+        result.append({
+            "mac": mac,
+            "total": int(total.get(mac, 0)),
+            "fails": int(fails.get(mac, 0)),
+            "status": "Заблокирован" if mac in blocked else "Активен",
+        })
+    return sorted(result, key=lambda x: x["fails"], reverse=True)
+
+
+def get_timeline_data(df: pd.DataFrame) -> dict:
+    """
+    Возвращает данные для временной шкалы (по часам).
+    Группирует успешные и неудачные попытки по времени.
+    """
+    if df.empty:
+        return {"labels": [], "success": [], "failed": []}
+
+    df = df.copy()
+    df["hour"] = pd.to_datetime(df["timestamp"]).dt.strftime("%d.%m %H:00")
+
+    grouped = df.groupby(["hour", "success"]).size().unstack(fill_value=0)
+    grouped.columns = [str(c) for c in grouped.columns]
+
+    labels = grouped.index.tolist()
+    success_data = grouped.get("True", pd.Series(0, index=grouped.index)).tolist()
+    failed_data  = grouped.get("False", pd.Series(0, index=grouped.index)).tolist()
+
+    return {"labels": labels, "success": success_data, "failed": failed_data}
+
+
+def plot_summary(df: pd.DataFrame, fails: pd.Series, blocked: set, out_path: str = None):
+    """
+    Круговая диаграмма статуса устройств (из ЛР_2, оригинал).
+    Сохраняет PNG в out_path (по умолчанию CHART_FILE).
+    """
+    if df.empty:
+        return
+
+    macs        = df["mac"].unique().tolist()
+    fail_vals   = np.array([fails.get(m, 0) for m in macs])
+    mean_fail   = np.mean(fail_vals)
+
+    block_count  = len(blocked)
+    active_count = len(macs) - block_count
+
+    if block_count == 0 and active_count == 0:
+        return
+
+    fig, ax = plt.subplots(figsize=(6, 6))
+    fig.suptitle("Статус устройств", fontsize=14, fontweight="bold")
+
+    wedge_colors = ["#e74c3c", "#2ecc71"]
+    wedge_labels = [f"Заблокировано\n({block_count})", f"Активен\n({active_count})"]
+    explode      = [0.05, 0]
+
+    wedges, texts, autotexts = ax.pie(
+        [block_count, active_count],
+        labels    = wedge_labels,
+        colors    = wedge_colors,
+        autopct   = "%1.0f%%",
+        startangle= 90,
+        explode   = explode,
+        textprops = {"fontsize": 11},
+        wedgeprops= {"edgecolor": "white", "linewidth": 1.5}
+    )
+    for at in autotexts:
+        at.set_fontweight("bold")
+
+    stats_text = f"Среднее неудачных попыток : {mean_fail:.1f}\n"
+    ax.text(0, -1.45, stats_text, ha="center", va="center", fontsize=9,
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#f8f9fa", edgecolor="#bdc3c7"))
+
+    blocked_patch = mpatches.Patch(color="#e74c3c", label="Заблокирован")
+    active_patch  = mpatches.Patch(color="#2ecc71", label="Активен")
+    ax.legend(handles=[blocked_patch, active_patch], fontsize=9, loc="upper right")
+
+    plt.tight_layout()
+    save_to = out_path or CHART_FILE
+    plt.savefig(save_to, dpi=130, bbox_inches="tight")
+    plt.close()
 
 
 # ──────────────────────────────────────────────────────────────
-# Вспомогательные функции (из ЛР_2)
+# Вспомогательные функции
 # ──────────────────────────────────────────────────────────────
 
-def generate_demo_data():
+def is_valid_mac(mac: str) -> bool:
+    """Проверяет формат MAC-адреса."""
+    return bool(re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", mac))
+
+
+VENDOR_TABLE = {
+    "A4:C3:F0": "Apple Inc.",
+    "B8:27:EB": "Raspberry Pi Foundation",
+    "D8:BB:C1": "ASUSTek Computer",
+    "FC:FB:FB": "Cisco Systems",
+    "AA:BB:CC": "TP-Link Technologies",
+    "44:55:66": "D-Link Corporation",
+}
+
+
+def get_vendor(mac: str) -> str:
+    """Возвращает производителя по OUI-части MAC-адреса."""
+    return VENDOR_TABLE.get(mac[:8].upper(), "Неизвестный производитель")
+
+
+def run_full_analysis():
     """
-    Генерирует демонстрационные данные для заполнения БД.
-    Используется при первом запуске приложения.
+    Запускает полный анализ из ЛР_2:
+    загружает 1.json → анализирует → сохраняет 2.json → строит report.png.
+    Возвращает (df, fails, blocked, stats).
     """
-    from datetime import timezone
-    import random
-
-    analyzer = WPSAttackAnalyzer()
-
-    devices_data = [
-        {
-            'mac_address': 'AA:BB:CC:11:22:33',
-            'ip_address': '192.168.1.101',
-            'vendor': 'TP-Link Technologies',
-            'status': 'attacking',
-            'failed_attempts': 127,
-            'successful_connections': 0,
-        },
-        {
-            'mac_address': 'D8:BB:C1:44:55:66',
-            'ip_address': '192.168.1.102',
-            'vendor': 'ASUSTek Computer',
-            'status': 'suspicious',
-            'failed_attempts': 8,
-            'successful_connections': 1,
-        },
-        {
-            'mac_address': 'FC:FB:FB:77:88:99',
-            'ip_address': '192.168.1.103',
-            'vendor': 'Cisco Systems',
-            'status': 'blocked',
-            'failed_attempts': 250,
-            'successful_connections': 0,
-        },
-        {
-            'mac_address': 'A4:C3:F0:AA:BB:CC',
-            'ip_address': '192.168.1.104',
-            'vendor': 'Apple Inc.',
-            'status': 'safe',
-            'failed_attempts': 0,
-            'successful_connections': 5,
-        },
-        {
-            'mac_address': 'B8:27:EB:DD:EE:FF',
-            'ip_address': '192.168.1.105',
-            'vendor': 'Raspberry Pi Foundation',
-            'status': 'suspicious',
-            'failed_attempts': 6,
-            'successful_connections': 0,
-        },
-        {
-            'mac_address': '44:55:66:12:34:56',
-            'ip_address': '192.168.1.106',
-            'vendor': 'D-Link Corporation',
-            'status': 'safe',
-            'failed_attempts': 1,
-            'successful_connections': 3,
-        },
-    ]
-
-    now = datetime.now(tz=timezone.utc)
-
-    events_templates = [
-        {'event_type': 'pin_attempt', 'target_bssid': 'FF:EE:DD:CC:BB:AA',
-         'target_essid': 'HomeNetwork_5G', 'pin_tried': '12345670', 'success': False,
-         'signal_strength': -65, 'notes': 'Перебор PIN'},
-        {'event_type': 'brute_force', 'target_bssid': 'FF:EE:DD:CC:BB:AA',
-         'target_essid': 'HomeNetwork_5G', 'pin_tried': '12345678', 'success': False,
-         'signal_strength': -68, 'notes': 'Последовательный перебор обнаружен'},
-        {'event_type': 'pixie_dust', 'target_bssid': 'AA:BB:CC:DD:EE:FF',
-         'target_essid': 'Office_WiFi', 'pin_tried': '', 'success': False,
-         'signal_strength': -72, 'notes': 'PKE error detected'},
-        {'event_type': 'null_pin', 'target_bssid': 'AA:BB:CC:DD:EE:FF',
-         'target_essid': 'Office_WiFi', 'pin_tried': '00000000', 'success': False,
-         'signal_strength': -60, 'notes': 'NULL PIN попытка'},
-        {'event_type': 'success', 'target_bssid': 'BB:CC:DD:EE:FF:00',
-         'target_essid': 'Guest_Network', 'pin_tried': '87654321', 'success': True,
-         'signal_strength': -55, 'notes': 'Успешное подключение'},
-    ]
-
-    result = {'devices': devices_data, 'events': []}
-
-    for i, dev in enumerate(devices_data):
-        num_events = random.randint(2, 8)
-        for j in range(num_events):
-            ev = random.choice(events_templates).copy()
-            ev['device_mac'] = dev['mac_address']
-            ev['timestamp'] = now - timedelta(
-                hours=random.randint(0, 48),
-                minutes=random.randint(0, 59)
-            )
-            result['events'].append(ev)
-
-    return result
+    attempts = load_attempts()
+    df, fails, blocked = analyze(attempts)
+    if not df.empty:
+        save_failed_attempts(df)
+        plot_summary(df, fails, blocked)
+    stats = get_summary_stats(df, fails, blocked)
+    return df, fails, blocked, stats

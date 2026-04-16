@@ -1,122 +1,78 @@
 <!DOCTYPE html>
 <!--
-  Дашборд обнаружения WPS-атак
-  ЛР_4: Управление требованиями при развертывании приложений в SaaS Replit
-  Компонент: Веб-интерфейс мониторинга WPS-атак (из ЛР_2)
+  WPS Attack Detector — Дашборд (ЛР_4)
+  Визуализация результатов анализа ЛР_2 (main.py + 1.json)
 
-  ПЕРЕМЕННЫЕ, которые можно изменить:
-    - TIME_WINDOW_MINUTES (wps_detection.py) — окно анализа в минутах
-    - BRUTE_FORCE_THRESHOLD (wps_detection.py) — порог брутфорса
-    - SUSPICIOUS_THRESHOLD (wps_detection.py) — порог подозрительной активности
+  Переменные (wps_detection.py):
+    BLOCK_THRESHOLD   — порог неудачных попыток для блокировки
+    LOG_FILE          — путь к файлу входных данных (1.json)
+    FAILED_LOG_FILE   — файл с неудачными попытками (2.json)
 
-  ТРЕБОВАНИЯ:
-    - Django 5.0+, Python 3.10+
-    - Зависимости: только стандартный Django (charts через Chart.js CDN)
+  Алгоритм ЛР_2:
+    load_attempts()  → analyze()  → save_failed_attempts()  → plot_summary()
 
-  ЛИЦЕНЗИЯ: Учебная / MIT
+  Зависимости: Django 5.0+, pandas, numpy, matplotlib, Chart.js (CDN)
+  Лицензия: учебная / MIT
 -->
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WPS Attack Detector — Дашборд</title>
-  <!-- Bootstrap 5 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
-  <!-- Bootstrap Icons -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-  <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
   <style>
     :root {
       --bg-dark: #0f1117;
       --card-bg: #1a1d27;
       --card-border: #2a2d3e;
-      --accent-red: #dc3545;
-      --accent-orange: #fd7e14;
-      --accent-yellow: #ffc107;
-      --accent-green: #28a745;
-      --accent-blue: #007bff;
-      --accent-purple: #6f42c1;
+      --accent-red: #e74c3c;
+      --accent-green: #2ecc71;
+      --accent-yellow: #f39c12;
+      --accent-blue: #3498db;
       --text-muted: #8892a4;
     }
-
-    body {
-      background: var(--bg-dark);
-      color: #e8eaf0;
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      min-height: 100vh;
-    }
-
-    .navbar-brand { font-weight: 700; letter-spacing: 0.5px; }
+    body { background: var(--bg-dark); color: #e8eaf0; font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+    .navbar-brand { font-weight: 700; }
 
     .stat-card {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      padding: 1.25rem 1.5rem;
-      transition: transform 0.2s, border-color 0.2s;
+      background: var(--card-bg); border: 1px solid var(--card-border);
+      border-radius: 12px; padding: 1.25rem 1.5rem;
+      transition: transform .2s, border-color .2s;
     }
     .stat-card:hover { transform: translateY(-2px); border-color: #3a3d55; }
-
-    .stat-icon {
-      width: 48px; height: 48px;
-      border-radius: 10px;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.4rem;
-    }
+    .stat-icon { width: 48px; height: 48px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; }
     .stat-value { font-size: 2rem; font-weight: 700; line-height: 1; }
     .stat-label { font-size: 0.82rem; color: var(--text-muted); margin-top: 4px; }
 
     .chart-card {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      padding: 1.25rem 1.5rem;
+      background: var(--card-bg); border: 1px solid var(--card-border);
+      border-radius: 12px; padding: 1.25rem 1.5rem;
     }
     .chart-title {
-      font-size: 0.9rem; font-weight: 600;
-      color: var(--text-muted); text-transform: uppercase;
-      letter-spacing: 0.6px; margin-bottom: 1rem;
+      font-size: 0.85rem; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 1rem;
     }
+    .section-title { font-size: 1rem; font-weight: 600; margin-bottom: 1rem; padding-bottom: .5rem; border-bottom: 1px solid var(--card-border); }
 
     .table-dark { --bs-table-bg: transparent; }
-    .table-dark th { color: var(--text-muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px; border-color: var(--card-border); }
-    .table-dark td { border-color: var(--card-border); font-size: 0.87rem; vertical-align: middle; }
-    .table-dark tbody tr:hover { background: rgba(255,255,255,0.03); }
+    .table-dark th { color: var(--text-muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .5px; border-color: var(--card-border); }
+    .table-dark td { border-color: var(--card-border); font-size: .87rem; vertical-align: middle; }
+    .table-dark tbody tr:hover { background: rgba(255,255,255,.03); }
 
-    .badge-safe      { background: rgba(40,167,69,0.18); color: #28a745; border: 1px solid #28a745; }
-    .badge-suspicious{ background: rgba(255,193,7,0.18); color: #ffc107; border: 1px solid #ffc107; }
-    .badge-attacking { background: rgba(220,53,69,0.18); color: #dc3545; border: 1px solid #dc3545; }
-    .badge-blocked   { background: rgba(108,117,125,0.22); color: #9ba3af; border: 1px solid #6c757d; }
+    .badge-blocked { background: rgba(231,76,60,.18); color: #e74c3c; border: 1px solid #e74c3c; padding: 3px 8px; border-radius: 20px; font-size: .78rem; }
+    .badge-active  { background: rgba(46,204,113,.15); color: #2ecc71; border: 1px solid #2ecc71; padding: 3px 8px; border-radius: 20px; font-size: .78rem; }
+    .badge-success-ev { background: rgba(46,204,113,.18); color: #2ecc71; border: 1px solid #2ecc71; }
+    .badge-fail-ev    { background: rgba(231,76,60,.18);  color: #e74c3c; border: 1px solid #e74c3c; }
 
-    .event-dot {
-      display: inline-block; width: 8px; height: 8px;
-      border-radius: 50%; margin-right: 6px;
-    }
-    .dot-pin_attempt { background: #007bff; }
-    .dot-brute_force { background: #dc3545; }
-    .dot-pixie_dust  { background: #fd7e14; }
-    .dot-null_pin    { background: #6f42c1; }
-    .dot-success     { background: #28a745; }
+    .pulse-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #2ecc71; animation: pulse 2s infinite; margin-right: 6px; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
 
-    .section-title {
-      font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem;
-      padding-bottom: 0.5rem; border-bottom: 1px solid var(--card-border);
-    }
+    #scanResult { font-size: .85rem; }
+    .report-img { border-radius: 10px; border: 1px solid var(--card-border); max-width: 100%; }
 
-    #scanBtn { min-width: 160px; }
-    #scanResult { font-size: 0.85rem; }
-
-    .pulse-dot {
-      display: inline-block; width: 10px; height: 10px;
-      border-radius: 50%; background: #28a745;
-      animation: pulse 2s infinite;
-      margin-right: 6px;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.3; }
-    }
+    .threshold-badge { font-size: .78rem; background: rgba(243,156,18,.15); color: #f39c12; border: 1px solid #f39c12; border-radius: 20px; padding: 2px 10px; }
 
     ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -125,22 +81,21 @@
 </head>
 <body>
 
-<!-- ═══════════════════ NAVBAR ═══════════════════ -->
-<nav class="navbar navbar-dark" style="background: #12151f; border-bottom: 1px solid #2a2d3e;">
+<!-- NAVBAR -->
+<nav class="navbar navbar-dark" style="background:#12151f; border-bottom:1px solid #2a2d3e;">
   <div class="container-fluid px-4">
     <span class="navbar-brand">
       <i class="bi bi-shield-exclamation me-2 text-danger"></i>WPS Attack Detector
+      <span class="ms-2 threshold-badge">Порог блокировки: {{ block_threshold }} попыток</span>
     </span>
     <div class="d-flex align-items-center gap-3">
-      <span class="text-muted small"><span class="pulse-dot"></span>Мониторинг активен</span>
-      <a href="/admin/" class="btn btn-sm btn-outline-secondary">
-        <i class="bi bi-gear me-1"></i>Админ
-      </a>
+      <span class="text-muted small"><span class="pulse-dot"></span>ЛР_2: анализ активен</span>
+      <a href="/admin/" class="btn btn-sm btn-outline-secondary"><i class="bi bi-gear me-1"></i>Админ</a>
     </div>
   </div>
 </nav>
 
-<!-- ═══════════════════ MAIN ═══════════════════ -->
+<!-- MAIN -->
 <div class="container-fluid px-4 py-4">
 
   <!-- STAT CARDS -->
@@ -148,201 +103,165 @@
     <div class="col-6 col-md-3">
       <div class="stat-card">
         <div class="d-flex align-items-start justify-content-between">
-          <div>
-            <div class="stat-value">{{ total_devices }}</div>
-            <div class="stat-label">Всего устройств</div>
-          </div>
-          <div class="stat-icon" style="background:rgba(0,123,255,0.15); color:#007bff;">
-            <i class="bi bi-router"></i>
-          </div>
+          <div><div class="stat-value">{{ stats.total_attempts }}</div><div class="stat-label">Попыток в 1.json</div></div>
+          <div class="stat-icon" style="background:rgba(52,152,219,.15);color:#3498db;"><i class="bi bi-activity"></i></div>
         </div>
       </div>
     </div>
     <div class="col-6 col-md-3">
       <div class="stat-card">
         <div class="d-flex align-items-start justify-content-between">
-          <div>
-            <div class="stat-value text-danger">{{ attacking_count }}</div>
-            <div class="stat-label">Активных атак</div>
-          </div>
-          <div class="stat-icon" style="background:rgba(220,53,69,0.15); color:#dc3545;">
-            <i class="bi bi-lightning-charge"></i>
-          </div>
+          <div><div class="stat-value">{{ stats.unique_macs }}</div><div class="stat-label">Уникальных MAC</div></div>
+          <div class="stat-icon" style="background:rgba(52,152,219,.15);color:#3498db;"><i class="bi bi-router"></i></div>
         </div>
       </div>
     </div>
     <div class="col-6 col-md-3">
       <div class="stat-card">
         <div class="d-flex align-items-start justify-content-between">
-          <div>
-            <div class="stat-value text-secondary">{{ blocked_count }}</div>
-            <div class="stat-label">Заблокировано</div>
-          </div>
-          <div class="stat-icon" style="background:rgba(108,117,125,0.15); color:#9ba3af;">
-            <i class="bi bi-shield-x"></i>
-          </div>
+          <div><div class="stat-value text-danger">{{ stats.blocked_count }}</div><div class="stat-label">Заблокировано</div></div>
+          <div class="stat-icon" style="background:rgba(231,76,60,.15);color:#e74c3c;"><i class="bi bi-shield-x"></i></div>
         </div>
       </div>
     </div>
     <div class="col-6 col-md-3">
       <div class="stat-card">
         <div class="d-flex align-items-start justify-content-between">
-          <div>
-            <div class="stat-value text-warning">{{ total_events }}</div>
-            <div class="stat-label">Событий за всё время</div>
-          </div>
-          <div class="stat-icon" style="background:rgba(255,193,7,0.15); color:#ffc107;">
-            <i class="bi bi-activity"></i>
-          </div>
+          <div><div class="stat-value text-success">{{ stats.active_count }}</div><div class="stat-label">Активных устройств</div></div>
+          <div class="stat-icon" style="background:rgba(46,204,113,.15);color:#2ecc71;"><i class="bi bi-check-circle"></i></div>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- SECONDARY STATS -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="stat-card">
+        <div class="stat-value text-warning" style="font-size:1.5rem;">{{ stats.mean_fails|floatformat:1 }}</div>
+        <div class="stat-label">Среднее неудачных попыток</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-card">
+        <div class="stat-value text-danger" style="font-size:1.5rem;">{{ stats.max_fails }}</div>
+        <div class="stat-label">Максимум неудачных попыток</div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="stat-card h-100 d-flex flex-column justify-content-center">
+        {% if stats.blocked_macs %}
+          <div class="stat-label mb-2">Заблокированные MAC-адреса:</div>
+          {% for b in stats.blocked_macs %}
+            <div class="font-monospace small text-danger">
+              <i class="bi bi-arrow-right-short"></i>{{ b.mac }}
+              <span class="text-muted ms-2">({{ b.fails }} неудач)</span>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="stat-label"><i class="bi bi-check-circle text-success me-1"></i>Заблокированных устройств нет</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
   <!-- SCAN BUTTON -->
-  <div class="d-flex align-items-center gap-3 mb-4">
+  <div class="d-flex align-items-center gap-3 mb-4 flex-wrap">
     <button id="scanBtn" class="btn btn-danger">
-      <i class="bi bi-search me-2"></i>Запустить сканирование (ЛР_2)
+      <i class="bi bi-play-circle me-2"></i>Запустить анализ ЛР_2 (analyze + plot_summary)
     </button>
     <div id="scanResult" class="text-muted"></div>
   </div>
 
   <!-- CHARTS ROW 1: Pie + Bar -->
   <div class="row g-3 mb-3">
-    <div class="col-md-5">
+    <div class="col-md-4">
       <div class="chart-card h-100">
-        <div class="chart-title"><i class="bi bi-pie-chart me-1"></i>Круговая диаграмма статусов устройств</div>
-        <div style="position:relative; height:280px;">
+        <div class="chart-title"><i class="bi bi-pie-chart me-1"></i>Круговая диаграмма статусов (ЛР_2)</div>
+        <div style="position:relative;height:270px;">
           <canvas id="statusPieChart"></canvas>
         </div>
       </div>
     </div>
-    <div class="col-md-7">
+    <div class="col-md-8">
       <div class="chart-card h-100">
-        <div class="chart-title"><i class="bi bi-bar-chart me-1"></i>Гистограмма неудачных попыток по устройствам</div>
-        <div style="position:relative; height:280px;">
+        <div class="chart-title"><i class="bi bi-bar-chart me-1"></i>Гистограмма неудачных попыток по MAC (ЛР_2)</div>
+        <div style="position:relative;height:270px;">
           <canvas id="failedAttemptsChart"></canvas>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- CHARTS ROW 2: Timeline -->
+  <!-- CHARTS ROW 2: Timeline + report.png -->
   <div class="row g-3 mb-4">
-    <div class="col-12">
+    <div class="col-md-8">
       <div class="chart-card">
-        <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Временная шкала атак (последние 48 часов)</div>
-        <div style="position:relative; height:240px;">
+        <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Временная шкала попыток</div>
+        <div style="position:relative;height:230px;">
           <canvas id="timelineChart"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="chart-card d-flex flex-column align-items-center justify-content-center">
+        <div class="chart-title w-100"><i class="bi bi-image me-1"></i>report.png (matplotlib, ЛР_2)</div>
+        <img id="reportImg" src="/report.png" alt="ЛР_2 report.png" class="report-img"
+             onerror="this.style.display='none'; document.getElementById('noReport').style.display='block'">
+        <div id="noReport" style="display:none;" class="text-muted text-center small py-4">
+          <i class="bi bi-image-alt d-block fs-3 mb-2"></i>
+          Запустите анализ ЛР_2<br>для генерации графика
         </div>
       </div>
     </div>
   </div>
 
-  <!-- TABLE -->
+  <!-- MAIN TABLE (из ЛР_2: MAC, SSID, PIN, Время, Статус, Блок) -->
   <div class="chart-card mb-4">
     <div class="section-title">
-      <i class="bi bi-table me-2"></i>Детальная таблица устройств с MAC-адресами
+      <i class="bi bi-table me-2"></i>ОТЧЁТ: Обнаружение WPS атак — детальная таблица (ЛР_2)
     </div>
     <div class="table-responsive">
       <table class="table table-dark table-hover align-middle mb-0">
         <thead>
           <tr>
             <th>MAC-адрес</th>
-            <th>IP-адрес</th>
             <th>Производитель</th>
+            <th>SSID</th>
+            <th>PIN</th>
+            <th>Время</th>
             <th>Статус</th>
-            <th>Неудачных попыток</th>
-            <th>Успешных подкл.</th>
-            <th>Последнее обнаружение</th>
+            <th>Блок</th>
           </tr>
         </thead>
         <tbody>
-          {% for device in devices %}
+          {% for row in table_rows %}
           <tr>
+            <td class="font-monospace fw-semibold">{{ row.mac }}</td>
+            <td class="small text-muted">{{ row.vendor }}</td>
+            <td class="small">{{ row.ssid }}</td>
+            <td class="font-monospace small">{{ row.pin }}</td>
+            <td class="text-muted small">{{ row.timestamp|slice:":16" }}</td>
             <td>
-              <span class="font-monospace fw-semibold">{{ device.mac_address }}</span>
-            </td>
-            <td class="font-monospace text-muted">{{ device.ip_address|default:"—" }}</td>
-            <td>{{ device.vendor|default:"Неизвестен" }}</td>
-            <td>
-              <span class="badge rounded-pill px-2 py-1 badge-{{ device.status }}">
-                {% if device.status == 'safe' %}<i class="bi bi-check-circle me-1"></i>{% endif %}
-                {% if device.status == 'suspicious' %}<i class="bi bi-exclamation-triangle me-1"></i>{% endif %}
-                {% if device.status == 'attacking' %}<i class="bi bi-lightning-charge me-1"></i>{% endif %}
-                {% if device.status == 'blocked' %}<i class="bi bi-shield-x me-1"></i>{% endif %}
-                {{ device.get_status_display }}
-              </span>
-            </td>
-            <td>
-              {% if device.failed_attempts > 0 %}
-                <span class="text-danger fw-bold">{{ device.failed_attempts }}</span>
+              {% if row.status == "УСПЕШНО" %}
+                <span class="badge badge-success-ev rounded-pill">{{ row.status }}</span>
               {% else %}
-                <span class="text-success">0</span>
+                <span class="badge badge-fail-ev rounded-pill">{{ row.status }}</span>
               {% endif %}
             </td>
             <td>
-              <span class="{% if device.successful_connections > 0 %}text-success{% else %}text-muted{% endif %}">
-                {{ device.successful_connections }}
-              </span>
+              {% if row.block == "ЗАБЛОКИРОВАН" %}
+                <span class="badge-blocked"><i class="bi bi-slash-circle me-1"></i>{{ row.block }}</span>
+              {% else %}
+                <span class="text-muted small">—</span>
+              {% endif %}
             </td>
-            <td class="text-muted small">{{ device.last_seen|date:"d.m.Y H:i" }}</td>
           </tr>
           {% empty %}
           <tr>
             <td colspan="7" class="text-center text-muted py-4">
-              Нет данных. <a href="#" onclick="seedData()">Загрузить демо-данные</a>
+              Нет данных в 1.json. Запустите анализ ЛР_2.
             </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- EVENTS TABLE -->
-  <div class="chart-card">
-    <div class="section-title">
-      <i class="bi bi-clock-history me-2"></i>Последние события WPS-атак
-    </div>
-    <div class="table-responsive">
-      <table class="table table-dark table-hover align-middle mb-0">
-        <thead>
-          <tr>
-            <th>Время</th>
-            <th>Устройство (MAC)</th>
-            <th>Тип события</th>
-            <th>BSSID цели</th>
-            <th>ESSID цели</th>
-            <th>PIN</th>
-            <th>Результат</th>
-            <th>Сигнал</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for event in events %}
-          <tr>
-            <td class="text-muted small">{{ event.timestamp|date:"d.m H:i" }}</td>
-            <td class="font-monospace small">{{ event.device.mac_address }}</td>
-            <td>
-              <span class="event-dot dot-{{ event.event_type }}"></span>
-              {{ event.get_event_type_display }}
-            </td>
-            <td class="font-monospace small text-muted">{{ event.target_bssid }}</td>
-            <td class="small">{{ event.target_essid|default:"—" }}</td>
-            <td class="font-monospace small">{{ event.pin_tried|default:"—" }}</td>
-            <td>
-              {% if event.success %}
-                <span class="badge bg-success">Успех</span>
-              {% else %}
-                <span class="badge" style="background:rgba(220,53,69,0.2); color:#dc3545; border:1px solid #dc3545;">Ошибка</span>
-              {% endif %}
-            </td>
-            <td class="small text-muted">{{ event.signal_strength }} дБм</td>
-          </tr>
-          {% empty %}
-          <tr>
-            <td colspan="8" class="text-center text-muted py-3">Нет событий</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -352,160 +271,118 @@
 
 </div><!-- /container -->
 
-<!-- ═══════════════════ SCRIPTS ═══════════════════ -->
+<!-- SCRIPTS -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script>
-  // ── Общие настройки Chart.js ──────────────────────────────
   Chart.defaults.color = '#8892a4';
   Chart.defaults.borderColor = '#2a2d3e';
   Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
 
-  // ── 1. Круговая диаграмма статусов устройств ─────────────
+  // 1. Круговая диаграмма (ЛР_2: Заблокирован / Активен)
   async function initStatusPie() {
-    const res = await fetch('/api/chart/status-pie/');
+    const res  = await fetch('/api/chart/status-pie/');
     const data = await res.json();
     new Chart(document.getElementById('statusPieChart'), {
       type: 'doughnut',
       data: {
         labels: data.labels,
         datasets: [{
-          data: data.data,
-          backgroundColor: data.colors.map(c => c + 'cc'),
-          borderColor: data.colors,
-          borderWidth: 2,
-          hoverOffset: 8,
+          data:            data.data,
+          backgroundColor: ['#e74c3c99', '#2ecc7199'],
+          borderColor:     data.colors,
+          borderWidth:     2,
+          hoverOffset:     8,
         }]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        responsive: true, maintainAspectRatio: false,
         plugins: {
-          legend: {
-            position: 'bottom',
-            labels: { padding: 16, usePointStyle: true, pointStyle: 'circle' }
-          },
-          tooltip: {
-            callbacks: {
-              label: ctx => ` ${ctx.label}: ${ctx.raw} устр.`
-            }
-          }
+          legend: { position: 'bottom', labels: { padding: 16, usePointStyle: true } },
+          tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.raw} устр.` } }
         }
       }
     });
   }
 
-  // ── 2. Гистограмма неудачных попыток ─────────────────────
+  // 2. Гистограмма неудачных попыток (из analyze())
   async function initFailedAttemptsChart() {
-    const res = await fetch('/api/chart/failed-attempts/');
+    const res  = await fetch('/api/chart/failed-attempts/');
     const data = await res.json();
-
-    const gradient = (ctx) => {
-      const g = ctx.chart.ctx.createLinearGradient(0, 0, 0, 300);
-      g.addColorStop(0, '#dc354599');
-      g.addColorStop(1, '#dc354522');
-      return g;
-    };
+    const bgColors = data.statuses.map(s => s === 'Заблокирован' ? '#e74c3c99' : '#3498db88');
+    const bdColors = data.statuses.map(s => s === 'Заблокирован' ? '#e74c3c'   : '#3498db');
 
     new Chart(document.getElementById('failedAttemptsChart'), {
       type: 'bar',
       data: {
         labels: data.labels,
-        datasets: [{
-          label: 'Неудачных попыток',
-          data: data.data,
-          backgroundColor: '#dc354577',
-          borderColor: '#dc3545',
-          borderWidth: 1.5,
-          borderRadius: 6,
-          borderSkipped: false,
-        }]
+        datasets: [
+          {
+            label: 'Неудачных попыток',
+            data:  data.fails,
+            backgroundColor: bgColors,
+            borderColor:     bdColors,
+            borderWidth: 1.5, borderRadius: 6, borderSkipped: false,
+          },
+          {
+            label: 'Всего попыток',
+            data:  data.total,
+            backgroundColor: 'rgba(255,255,255,0.05)',
+            borderColor:     'rgba(255,255,255,0.2)',
+            borderWidth: 1, borderRadius: 6, borderSkipped: false,
+          }
+        ]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        responsive: true, maintainAspectRatio: false,
         plugins: {
-          legend: { display: false },
+          legend: { position: 'bottom', labels: { usePointStyle: true, padding: 14 } },
           tooltip: {
             callbacks: {
               title: (items) => {
                 const idx = items[0].dataIndex;
-                return data.vendors[idx] || items[0].label;
-              },
-              label: ctx => ` Неудачных попыток: ${ctx.raw}`
+                return `${data.labels[idx]}\n${data.vendors[idx]}`;
+              }
             }
           }
         },
         scales: {
-          x: {
-            ticks: {
-              maxRotation: 30,
-              font: { size: 10 },
-              callback: (val, idx) => {
-                const label = data.labels[idx];
-                return label.length > 14 ? label.slice(0, 14) + '…' : label;
-              }
-            },
-            grid: { display: false }
-          },
-          y: {
-            beginAtZero: true,
-            ticks: { stepSize: 20 },
-            grid: { color: '#2a2d3e' }
-          }
+          x: { ticks: { font: { size: 10 }, maxRotation: 30 }, grid: { display: false } },
+          y: { beginAtZero: true, grid: { color: '#2a2d3e' } }
         }
       }
     });
   }
 
-  // ── 3. Временная шкала атак ───────────────────────────────
+  // 3. Временная шкала (успешные / неудачные по часам)
   async function initTimelineChart() {
-    const res = await fetch('/api/chart/timeline/');
+    const res  = await fetch('/api/chart/timeline/');
     const data = await res.json();
-
     new Chart(document.getElementById('timelineChart'), {
       type: 'line',
-      data: {
-        labels: data.labels,
-        datasets: data.datasets
-      },
+      data: { labels: data.labels, datasets: data.datasets },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: {
-            position: 'bottom',
-            labels: { padding: 14, usePointStyle: true, pointStyle: 'circle', boxWidth: 8 }
-          }
+          legend: { position: 'bottom', labels: { usePointStyle: true, padding: 14, boxWidth: 8 } }
         },
         scales: {
-          x: {
-            ticks: {
-              maxTicksLimit: 12,
-              font: { size: 10 },
-              maxRotation: 30
-            },
-            grid: { color: '#2a2d3e22' }
-          },
-          y: {
-            beginAtZero: true,
-            ticks: { stepSize: 1 },
-            grid: { color: '#2a2d3e' }
-          }
+          x: { ticks: { maxTicksLimit: 10, font: { size: 10 }, maxRotation: 30 }, grid: { color: '#2a2d3e22' } },
+          y: { beginAtZero: true, ticks: { stepSize: 1 }, grid: { color: '#2a2d3e' } }
         }
       }
     });
   }
 
-  // ── Запуск сканирования (ЛР_2) ────────────────────────────
+  // Запуск анализа ЛР_2
   async function runScan() {
-    const btn = document.getElementById('scanBtn');
+    const btn    = document.getElementById('scanBtn');
     const result = document.getElementById('scanResult');
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Сканирование…';
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Выполняется analyze() + plot_summary()…';
     result.textContent = '';
     try {
-      const res = await fetch('/api/scan/', {
+      const res  = await fetch('/api/scan/', {
         method: 'POST',
         headers: { 'X-CSRFToken': getCookie('csrftoken') }
       });
@@ -515,15 +392,20 @@
       } else {
         result.innerHTML =
           `<span class="text-success"><i class="bi bi-check-circle me-1"></i>` +
-          `Устройство: <b>${data.device}</b> | Тип: <b>${data.event_type}</b> | ` +
-          `PIN: <b>${data.pin_tried}</b> | Статус: <b>${data.new_status}</b></span>`;
-        setTimeout(() => location.reload(), 1500);
+          `Попыток: <b>${data.total_attempts}</b> | Уник. MAC: <b>${data.unique_macs}</b> | ` +
+          `Заблокировано: <b>${data.blocked_count}</b> | Среднее неудач: <b>${data.mean_fails}</b></span>`;
+        // Обновляем report.png
+        const img = document.getElementById('reportImg');
+        img.src = '/report.png?t=' + Date.now();
+        img.style.display = 'block';
+        document.getElementById('noReport').style.display = 'none';
+        setTimeout(() => location.reload(), 2000);
       }
     } catch (e) {
-      result.innerHTML = `<span class="text-danger">Ошибка связи</span>`;
+      result.innerHTML = `<span class="text-danger">Ошибка: ${e.message}</span>`;
     } finally {
       btn.disabled = false;
-      btn.innerHTML = '<i class="bi bi-search me-2"></i>Запустить сканирование (ЛР_2)';
+      btn.innerHTML = '<i class="bi bi-play-circle me-2"></i>Запустить анализ ЛР_2 (analyze + plot_summary)';
     }
   }
 
@@ -533,8 +415,6 @@
   }
 
   document.getElementById('scanBtn').addEventListener('click', runScan);
-
-  // ── Инициализация всех графиков ───────────────────────────
   initStatusPie();
   initFailedAttemptsChart();
   initTimelineChart();

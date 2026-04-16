@@ -1,195 +1,184 @@
 import json
-from collections import defaultdict
+import os
 
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponse
 from django.shortcuts import render
-from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-from .models import Device, WPSAttackEvent
+from .wps_detection import (
+    load_attempts, analyze, save_failed_attempts,
+    get_summary_stats, get_fails_by_mac, get_timeline_data,
+    plot_summary, get_vendor, BLOCK_THRESHOLD, run_full_analysis,
+)
 
+
+# ── Кэш результатов анализа (обновляется при каждом запуске сканирования) ──
+_cache = {}
+
+
+def _get_analysis():
+    """Возвращает кэшированный результат анализа ЛР_2 или пересчитывает."""
+    if not _cache:
+        _refresh_cache()
+    return _cache
+
+
+def _refresh_cache():
+    attempts    = load_attempts()
+    df, fails, blocked = analyze(attempts)
+    stats       = get_summary_stats(df, fails, blocked)
+    fails_by_mac = get_fails_by_mac(df, fails, blocked)
+    timeline    = get_timeline_data(df)
+
+    # Таблица для отображения
+    table_rows = []
+    if not df.empty:
+        display = df[["mac", "ssid", "pin_tried", "timestamp", "Статус", "Блок"]].copy()
+        for _, row in display.iterrows():
+            table_rows.append({
+                "mac":       row["mac"],
+                "ssid":      row["ssid"],
+                "pin":       row["pin_tried"],
+                "timestamp": str(row["timestamp"]),
+                "status":    row["Статус"],
+                "block":     row["Блок"],
+                "vendor":    get_vendor(row["mac"]),
+            })
+
+    _cache.clear()
+    _cache.update({
+        "stats":       stats,
+        "fails_by_mac": fails_by_mac,
+        "timeline":    timeline,
+        "table_rows":  table_rows,
+        "df":          df,
+        "fails":       fails,
+        "blocked":     blocked,
+    })
+
+
+# ════════════════════════════════════════════════════════════
+# Страница дашборда
+# ════════════════════════════════════════════════════════════
 
 def dashboard(request):
-    """Главная страница дашборда WPS-атак."""
-    devices = Device.objects.all().order_by('-failed_attempts')
-    events = WPSAttackEvent.objects.select_related('device').order_by('-timestamp')[:50]
-
-    total_devices = devices.count()
-    total_events = WPSAttackEvent.objects.count()
-    attacking_count = devices.filter(status='attacking').count()
-    blocked_count = devices.filter(status='blocked').count()
+    data = _get_analysis()
+    stats = data["stats"]
 
     context = {
-        'devices': devices,
-        'events': events,
-        'total_devices': total_devices,
-        'total_events': total_events,
-        'attacking_count': attacking_count,
-        'blocked_count': blocked_count,
+        "stats":        stats,
+        "table_rows":   data["table_rows"],
+        "block_threshold": BLOCK_THRESHOLD,
     }
-    return render(request, 'wps_detector/index.html', context)
+    return render(request, "wps_detector/index.html", context)
 
+
+# ════════════════════════════════════════════════════════════
+# API endpoints для Chart.js
+# ════════════════════════════════════════════════════════════
 
 def chart_status_pie(request):
-    """
-    API: данные для круговой диаграммы статусов устройств.
-    Возвращает количество устройств по каждому статусу.
-    """
-    status_map = {
-        'safe': 'Безопасное',
-        'suspicious': 'Подозрительное',
-        'attacking': 'Атакующее',
-        'blocked': 'Заблокированное',
-    }
-    counts = {}
-    for code, label in status_map.items():
-        counts[label] = Device.objects.filter(status=code).count()
-
+    """Данные для круговой диаграммы: Заблокировано vs Активен (из ЛР_2)."""
+    data  = _get_analysis()
+    stats = data["stats"]
     return JsonResponse({
-        'labels': list(counts.keys()),
-        'data': list(counts.values()),
-        'colors': ['#28a745', '#ffc107', '#dc3545', '#6c757d'],
+        "labels": ["Заблокировано", "Активен"],
+        "data":   [stats["blocked_count"], stats["active_count"]],
+        "colors": ["#e74c3c", "#2ecc71"],
     })
 
 
 def chart_failed_attempts(request):
-    """
-    API: данные для гистограммы неудачных попыток по устройствам.
-    Возвращает MAC-адрес и число неудачных попыток.
-    """
-    devices = Device.objects.exclude(failed_attempts=0).order_by('-failed_attempts')[:10]
+    """Данные для гистограммы неудачных попыток по MAC-адресам."""
+    data = _get_analysis()
+    rows = data["fails_by_mac"]
     return JsonResponse({
-        'labels': [d.mac_address for d in devices],
-        'data': [d.failed_attempts for d in devices],
-        'vendors': [d.vendor for d in devices],
+        "labels":  [r["mac"] for r in rows],
+        "fails":   [r["fails"] for r in rows],
+        "total":   [r["total"] for r in rows],
+        "vendors": [get_vendor(r["mac"]) for r in rows],
+        "statuses":[r["status"] for r in rows],
     })
 
 
 def chart_timeline(request):
-    """
-    API: данные для временной шкалы атак.
-    Возвращает количество событий по часам за последние 48 часов.
-    """
-    from datetime import timedelta
-    now = timezone.now()
-    window_start = now - timedelta(hours=48)
-
-    events = WPSAttackEvent.objects.filter(
-        timestamp__gte=window_start
-    ).order_by('timestamp')
-
-    hourly = defaultdict(lambda: defaultdict(int))
-    event_type_labels = {
-        'pin_attempt': 'Попытка PIN',
-        'brute_force': 'Брутфорс',
-        'pixie_dust': 'Pixie Dust',
-        'null_pin': 'NULL PIN',
-        'success': 'Успешная атака',
-    }
-
-    for ev in events:
-        hour_key = ev.timestamp.strftime('%Y-%m-%d %H:00')
-        hourly[hour_key][ev.event_type] += 1
-
-    sorted_hours = sorted(hourly.keys())
-
-    datasets = {}
-    for hour in sorted_hours:
-        for etype in hourly[hour]:
-            if etype not in datasets:
-                datasets[etype] = {'label': event_type_labels.get(etype, etype), 'data': {}}
-            datasets[etype]['data'][hour] = hourly[hour][etype]
-
-    colors = {
-        'pin_attempt': '#007bff',
-        'brute_force': '#dc3545',
-        'pixie_dust': '#fd7e14',
-        'null_pin': '#6f42c1',
-        'success': '#28a745',
-    }
-
-    chart_datasets = []
-    for etype, ds in datasets.items():
-        chart_datasets.append({
-            'label': ds['label'],
-            'data': [ds['data'].get(h, 0) for h in sorted_hours],
-            'borderColor': colors.get(etype, '#333'),
-            'backgroundColor': colors.get(etype, '#333') + '33',
-            'fill': True,
-            'tension': 0.4,
-        })
-
-    return JsonResponse({
-        'labels': sorted_hours,
-        'datasets': chart_datasets,
-    })
+    """Данные для временной шкалы атак (успешные / неудачные по часам)."""
+    data     = _get_analysis()
+    timeline = data["timeline"]
+    datasets = [
+        {
+            "label":           "Неудачные попытки",
+            "data":            timeline["failed"],
+            "borderColor":     "#dc3545",
+            "backgroundColor": "#dc354533",
+            "fill":            True,
+            "tension":         0.4,
+        },
+        {
+            "label":           "Успешные подключения",
+            "data":            timeline["success"],
+            "borderColor":     "#28a745",
+            "backgroundColor": "#28a74533",
+            "fill":            True,
+            "tension":         0.4,
+        },
+    ]
+    return JsonResponse({"labels": timeline["labels"], "datasets": datasets})
 
 
 def chart_event_types(request):
-    """
-    API: данные о распределении типов событий.
-    """
-    from django.db.models import Count
-    type_labels = {
-        'pin_attempt': 'Попытка PIN',
-        'brute_force': 'Брутфорс',
-        'pixie_dust': 'Pixie Dust',
-        'null_pin': 'NULL PIN',
-        'success': 'Успешная атака',
-    }
-    qs = WPSAttackEvent.objects.values('event_type').annotate(cnt=Count('id'))
-    labels = [type_labels.get(item['event_type'], item['event_type']) for item in qs]
-    data = [item['cnt'] for item in qs]
-    return JsonResponse({'labels': labels, 'data': data})
+    """Соотношение типов событий (для доп. графика)."""
+    data  = _get_analysis()
+    rows  = data["fails_by_mac"]
+    blocked_count = sum(1 for r in rows if r["status"] == "Заблокирован")
+    active_count  = sum(1 for r in rows if r["status"] == "Активен")
+    return JsonResponse({
+        "labels": ["Заблокированные MAC", "Активные MAC"],
+        "data":   [blocked_count, active_count],
+    })
 
 
+# ════════════════════════════════════════════════════════════
+# Запуск сканирования (вызов алгоритма ЛР_2)
+# ════════════════════════════════════════════════════════════
+
+@require_POST
 def run_scan(request):
     """
-    Запускает симуляцию сканирования WPS (из ЛР_2).
-    Генерирует новые демо-события и возвращает результат.
+    Запускает полный анализ из ЛР_2:
+    читает 1.json → analyze() → save_failed_attempts() → plot_summary()
+    Обновляет кэш дашборда.
     """
-    from .wps_detection import WPSAttackAnalyzer
-    import random
-    from datetime import timezone as tz
+    try:
+        df, fails, blocked, stats = run_full_analysis()
+        _refresh_cache()
+        return JsonResponse({
+            "message":       "Анализ ЛР_2 выполнен успешно",
+            "total_attempts": stats["total_attempts"],
+            "unique_macs":   stats["unique_macs"],
+            "blocked_count": stats["blocked_count"],
+            "active_count":  stats["active_count"],
+            "mean_fails":    round(stats["mean_fails"], 1),
+            "max_fails":     stats["max_fails"],
+            "blocked_macs":  stats["blocked_macs"],
+        })
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
 
-    if request.method != 'POST':
-        return JsonResponse({'error': 'POST required'}, status=405)
 
-    analyzer = WPSAttackAnalyzer()
-    devices = list(Device.objects.all())
-
-    if not devices:
-        return JsonResponse({'error': 'Нет устройств в базе данных'}, status=400)
-
-    device = random.choice(devices)
-    pin = str(random.randint(10000000, 99999999))
-    event_type = random.choice(['pin_attempt', 'brute_force', 'pixie_dust', 'null_pin'])
-    success = random.random() < 0.05
-
-    event = WPSAttackEvent.objects.create(
-        device=device,
-        event_type=event_type,
-        timestamp=timezone.now(),
-        target_bssid='FF:EE:DD:CC:BB:AA',
-        target_essid='ScanTarget_WiFi',
-        pin_tried=pin,
-        success=success,
-        signal_strength=random.randint(-90, -50),
-        notes=f'Обнаружено сканером ЛР_2. Тип: {event_type}',
+def report_image(request):
+    """Отдаёт сгенерированный report.png (из ЛР_2, plot_summary)."""
+    chart_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "report.png"
     )
-
-    if not success:
-        device.failed_attempts += 1
-        detected_status = analyzer.classify_device_status(
-            device.failed_attempts, []
-        )
-        device.status = detected_status
-        device.save()
-
-    return JsonResponse({
-        'message': 'Сканирование выполнено',
-        'device': device.mac_address,
-        'event_type': event_type,
-        'pin_tried': pin,
-        'success': success,
-        'new_status': device.status,
-    })
+    if not os.path.exists(chart_path):
+        # Генерируем при первом обращении
+        attempts = load_attempts()
+        df, fails, blocked = analyze(attempts)
+        if not df.empty:
+            plot_summary(df, fails, blocked)
+    if os.path.exists(chart_path):
+        with open(chart_path, "rb") as f:
+            return HttpResponse(f.read(), content_type="image/png")
+    return HttpResponse("Отчёт не сгенерирован", status=404)

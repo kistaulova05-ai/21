@@ -10,4 +10,5 @@ urlpatterns = [
     path('api/chart/timeline/', views.chart_timeline, name='chart_timeline'),
     path('api/chart/event-types/', views.chart_event_types, name='chart_event_types'),
     path('api/scan/', views.run_scan, name='run_scan'),
+    path('report.png', views.report_image, name='report_image'),
 ]
