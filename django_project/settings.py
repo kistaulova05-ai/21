@@ -25,10 +25,16 @@ SECRET_KEY = 'django-insecure-4ju2n@$f9d0c=h)_g0lbb%k9&@rf(xa$d$g$&5ri$uf)*gev^4
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = os.environ.get("REPLIT_DOMAINS", "localhost").split(',') + ['localhost', '127.0.0.1']
+_domains = os.environ.get("REPLIT_DOMAINS", "localhost").split(',')
+ALLOWED_HOSTS = _domains + ['localhost', '127.0.0.1']
+
+# Добавляем все порты, которые Replit использует для предпросмотра
+_ports = ['', ':3000', ':5000', ':8000', ':8080', ':6000', ':6800']
 CSRF_TRUSTED_ORIGINS = [
-    "https://" + domain for domain in os.environ.get("REPLIT_DOMAINS", "localhost").split(',')
-]
+    f"https://{domain}{port}"
+    for domain in _domains
+    for port in _ports
+] + ["http://localhost:5000", "http://localhost:3000"]
 
 # Application definition
 
