@@ -158,6 +158,14 @@
     </div>
   </div>
 
+  <!-- КНОПКА ОБНОВЛЕНИЯ -->
+  <div class="d-flex align-items-center gap-3 mb-4 flex-wrap">
+    <button id="updateBtn" class="btn btn-danger">
+      <i class="bi bi-arrow-clockwise me-2"></i>Обновление журнала событий
+    </button>
+    <div id="updateResult" class="text-muted small"></div>
+  </div>
+
   <!-- Графики: круговая диаграмма, столбчатая диаграмма -->
   <div class="row g-3 mb-3">
     <!-- Круговая диаграмма (статусы "Заблокирован"/"Активен") -->
@@ -350,6 +358,43 @@
       }
     });
   }
+
+  // Обновление журнала событий
+  async function updateLog() {
+    const btn    = document.getElementById('updateBtn');
+    const result = document.getElementById('updateResult');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Обновление…';
+    result.textContent = '';
+    try {
+      const res  = await fetch('/api/scan/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': getCookie('csrftoken') }
+      });
+      const data = await res.json();
+      if (data.error) {
+        result.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle me-1"></i>${data.error}</span>`;
+      } else {
+        result.innerHTML =
+          `<span class="text-success"><i class="bi bi-check-circle me-1"></i>` +
+          `Журнал обновлён — попыток: <b>${data.total_attempts}</b> | ` +
+          `заблокировано: <b>${data.blocked_count}</b> | среднее неудач: <b>${data.mean_fails}</b></span>`;
+        setTimeout(() => location.reload(), 1500);
+      }
+    } catch (e) {
+      result.innerHTML = `<span class="text-danger">Ошибка: ${e.message}</span>`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-arrow-clockwise me-2"></i>Обновление журнала событий';
+    }
+  }
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  document.getElementById('updateBtn').addEventListener('click', updateLog);
 
   initStatusPie();
   initFailedAttemptsChart();
