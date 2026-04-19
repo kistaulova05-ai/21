@@ -30,6 +30,10 @@ def _refresh_cache():
     fails_by_mac = get_fails_by_mac(df, fails, blocked)
     timeline    = get_timeline_data(df)
 
+    # Автоматически сохраняем 2.json при каждом обновлении кэша (из ЛР_2)
+    if not df.empty:
+        save_failed_attempts(df)
+
     # Таблица для отображения
     table_rows = []
     if not df.empty:
