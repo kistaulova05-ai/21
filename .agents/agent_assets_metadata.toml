@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "94zQMdi7pTsJWjuAjg9xS"
+uri = "file://ЛР7_WPS_Attack_Detector.docx"
+type = "word_document"
+title = "Отчёт ЛР_7 — Тестирование WPS Attack Detector"
