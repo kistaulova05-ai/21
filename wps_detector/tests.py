@@ -1,8 +1,5 @@
 """
-ЛР_7. Автоматизированное модульное тестирование WPS Attack Detector.
-
-Используется встроенный в Django фреймворк тестирования (django.test.TestCase),
-основанный на стандартной библиотеке unittest.
+ Автоматизированное модульное тестирование WPS Attack Detector.
 
 Запуск:
     python manage.py test wps_detector
@@ -21,10 +18,7 @@ from wps_detector.wps_detection import (
     get_summary_stats, BLOCK_THRESHOLD,
 )
 
-
-# ──────────────────────────────────────────────────────────────────────
-# Группа 1. Модульные тесты алгоритмов из ЛР_2 (wps_detection.py)
-# ──────────────────────────────────────────────────────────────────────
+# Группа 1. Модульные тесты алгоритмов (wps_detection.py)
 
 class LoadAttemptsTests(TestCase):
     """Тестирование функции load_attempts()."""
@@ -140,10 +134,7 @@ class VendorLookupTests(TestCase):
         self.assertEqual(get_vendor("00:00:00:00:00:00"),
                          "Неизвестный производитель")
 
-
-# ──────────────────────────────────────────────────────────────────────
 # Группа 2. Интеграционные тесты HTTP-эндпоинтов (Django views)
-# ──────────────────────────────────────────────────────────────────────
 
 class DashboardViewTests(TestCase):
     """Тестирование HTTP-представлений дашборда."""
@@ -184,3 +175,55 @@ class ChartApiTests(TestCase):
         response = self.client.get(reverse('wps_detector:chart_timeline'))
         self.assertEqual(response.status_code, 200)
         self.assertIn("labels", response.json())
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Группа 3 (ЛР_8). Регрессионные тесты модификации HTTPS
+# ──────────────────────────────────────────────────────────────────────
+
+from django.conf import settings
+from django.test import override_settings
+
+
+class HttpsMigrationTests(TestCase):
+    """
+    Тесты подтверждают, что миграция приложения с HTTP на HTTPS
+    (требование ЛР_8) не нарушает ранее работавших функций.
+    """
+
+    def test_secure_proxy_ssl_header_configured(self):
+        """Заголовок X-Forwarded-Proto обрабатывается прокси."""
+        self.assertEqual(settings.SECURE_PROXY_SSL_HEADER,
+                         ('HTTP_X_FORWARDED_PROTO', 'https'))
+
+    def test_csrf_trusted_origins_use_https(self):
+        """Все доверенные источники CSRF используют HTTPS-схему."""
+        public_origins = [o for o in settings.CSRF_TRUSTED_ORIGINS
+                          if 'localhost' not in o]
+        for origin in public_origins:
+            self.assertTrue(origin.startswith('https://'),
+                            f"Origin без HTTPS: {origin}")
+
+    @override_settings(SECURE_SSL_REDIRECT=True,
+                       SESSION_COOKIE_SECURE=True,
+                       CSRF_COOKIE_SECURE=True)
+    def test_http_request_redirects_to_https_in_production(self):
+        """В режиме SECURE_SSL_REDIRECT запрос по HTTP перенаправляется на HTTPS."""
+        response = self.client.get('/', secure=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertTrue(response['Location'].startswith('https://'))
+
+    def test_dashboard_still_works_after_migration(self):
+        """Регрессия: основной функционал дашборда не нарушен."""
+        response = self.client.get(reverse('wps_detector:dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "WPS Attack Detector")
+
+    def test_api_endpoints_still_work_after_migration(self):
+        """Регрессия: REST-API возвращает корректный JSON."""
+        for url_name in ['wps_detector:chart_status_pie',
+                         'wps_detector:chart_failed_attempts',
+                         'wps_detector:chart_timeline']:
+            response = self.client.get(reverse(url_name))
+            self.assertEqual(response.status_code, 200,
+                             f"Endpoint {url_name} сломан после миграции")

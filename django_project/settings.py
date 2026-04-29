@@ -36,6 +36,24 @@ CSRF_TRUSTED_ORIGINS = [
     for port in _ports
 ] + ["http://localhost:5000", "http://localhost:3000"]
 
+# ─────────────────────────────────────────────────────────────────
+# ЛР_8: миграция на HTTPS (управление модификацией приложения)
+# ─────────────────────────────────────────────────────────────────
+# Replit передаёт исходную HTTPS-схему через X-Forwarded-Proto
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# В режиме развёртывания принудительно включаем HTTPS-перенаправление
+# и защищённые cookie (Secure-flag)
+if "REPLIT_DEPLOYMENT" in os.environ:
+    SECURE_SSL_REDIRECT = True            # любой HTTP-запрос → 301 на HTTPS
+    SESSION_COOKIE_SECURE = True          # cookie сессии только по HTTPS
+    CSRF_COOKIE_SECURE = True             # cookie CSRF только по HTTPS
+    SECURE_HSTS_SECONDS = 31536000        # HSTS на 1 год (RFC 6797)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True    # X-Content-Type-Options: nosniff
+    SECURE_BROWSER_XSS_FILTER = True      # защита от XSS на уровне браузера
+
 # Application definition
 
 INSTALLED_APPS = [
