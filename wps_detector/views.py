@@ -2,6 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 
+from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
@@ -139,6 +140,7 @@ def _refresh_cache():
 # Страница дашборда
 # ════════════════════════════════════════════════════════════
 
+@login_required
 def dashboard(request):
     data = _get_analysis()
     stats = data["stats"]
@@ -155,6 +157,7 @@ def dashboard(request):
 # API endpoints для Chart.js
 # ════════════════════════════════════════════════════════════
 
+@login_required
 def chart_status_pie(request):
     """Данные для круговой диаграммы: Заблокировано vs Активен (из ЛР_2)."""
     data  = _get_analysis()
@@ -166,6 +169,7 @@ def chart_status_pie(request):
     })
 
 
+@login_required
 def chart_failed_attempts(request):
     """Данные для гистограммы неудачных попыток по MAC-адресам."""
     data = _get_analysis()
@@ -179,6 +183,7 @@ def chart_failed_attempts(request):
     })
 
 
+@login_required
 def chart_timeline(request):
     """Данные для временной шкалы атак (успешные / неудачные по часам)."""
     data     = _get_analysis()
@@ -204,6 +209,7 @@ def chart_timeline(request):
     return JsonResponse({"labels": timeline["labels"], "datasets": datasets})
 
 
+@login_required
 def chart_event_types(request):
     """Соотношение типов событий (для доп. графика)."""
     data  = _get_analysis()
@@ -220,6 +226,7 @@ def chart_event_types(request):
 # Запуск сканирования (вызов алгоритма ЛР_2)
 # ════════════════════════════════════════════════════════════
 
+@login_required
 @require_POST
 def run_scan(request):
     """
@@ -244,6 +251,7 @@ def run_scan(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@login_required
 def report_image(request):
     """Отдаёт сгенерированный report.png (из ЛР_2, plot_summary)."""
     chart_path = os.path.join(

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Вход — WPS Attack Detector</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <style>
+    :root {
+      --bg-dark: #0f1117;
+      --card-bg: #1a1d27;
+      --card-border: #2a2d3e;
+      --accent-red: #e74c3c;
+      --accent-blue: #3498db;
+      --text-muted: #8892a4;
+    }
+    body {
+      background: var(--bg-dark);
+      color: #e8eaf0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .login-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 2.5rem 2rem;
+      width: 100%;
+      max-width: 380px;
+      box-shadow: 0 8px 32px rgba(0,0,0,.4);
+    }
+    .login-logo {
+      width: 56px; height: 56px;
+      background: rgba(231,76,60,.15);
+      border-radius: 14px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.8rem; color: var(--accent-red);
+      margin: 0 auto 1.25rem;
+    }
+    .login-title {
+      font-size: 1.25rem; font-weight: 700;
+      text-align: center; margin-bottom: .25rem;
+    }
+    .login-subtitle {
+      font-size: .82rem; color: var(--text-muted);
+      text-align: center; margin-bottom: 2rem;
+    }
+    .form-label { font-size: .85rem; color: var(--text-muted); margin-bottom: .4rem; }
+    .form-control {
+      background: #12151f;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      color: #e8eaf0;
+      padding: .6rem .9rem;
+      font-size: .95rem;
+      transition: border-color .2s;
+    }
+    .form-control:focus {
+      background: #12151f;
+      border-color: var(--accent-blue);
+      color: #e8eaf0;
+      box-shadow: 0 0 0 3px rgba(52,152,219,.15);
+    }
+    .form-control::placeholder { color: #3d4457; }
+    .btn-login {
+      background: var(--accent-red);
+      border: none;
+      border-radius: 8px;
+      color: #fff;
+      font-weight: 600;
+      padding: .65rem;
+      font-size: .95rem;
+      width: 100%;
+      transition: background .2s, transform .1s;
+      margin-top: .5rem;
+    }
+    .btn-login:hover { background: #c0392b; color: #fff; transform: translateY(-1px); }
+    .btn-login:active { transform: translateY(0); }
+    .alert-error {
+      background: rgba(231,76,60,.12);
+      border: 1px solid rgba(231,76,60,.3);
+      border-radius: 8px;
+      color: #e74c3c;
+      font-size: .85rem;
+      padding: .65rem .9rem;
+      margin-bottom: 1rem;
+    }
+    .admin-hint {
+      font-size: .78rem;
+      color: var(--text-muted);
+      text-align: center;
+      margin-top: 1.5rem;
+    }
+    .admin-hint a { color: var(--accent-blue); text-decoration: none; }
+    .admin-hint a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <div class="login-logo">
+      <i class="bi bi-shield-exclamation"></i>
+    </div>
+    <div class="login-title">WPS Attack Detector</div>
+    <div class="login-subtitle">Введите учётные данные для входа</div>
+
+    {% if form.errors %}
+    <div class="alert-error">
+      <i class="bi bi-exclamation-triangle me-1"></i>
+      Неверное имя пользователя или пароль. Попробуйте ещё раз.
+    </div>
+    {% endif %}
+
+    <form method="post">
+      {% csrf_token %}
+      <div class="mb-3">
+        <label class="form-label">Имя пользователя</label>
+        <input type="text" name="username" class="form-control"
+               placeholder="admin" autofocus autocomplete="username" required>
+      </div>
+      <div class="mb-3">
+        <label class="form-label">Пароль</label>
+        <input type="password" name="password" class="form-control"
+               placeholder="••••••••" autocomplete="current-password" required>
+      </div>
+      <input type="hidden" name="next" value="{{ next }}">
+      <button type="submit" class="btn-login">
+        <i class="bi bi-box-arrow-in-right me-2"></i>Войти
+      </button>
+    </form>
+
+    <div class="admin-hint">
+      Панель администратора →
+      <a href="/admin/">Django Admin</a>
+    </div>
+  </div>
+</body>
+</html>
