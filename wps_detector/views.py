@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timezone
 
 from django.http import JsonResponse, HttpResponse
 from django.shortcuts import render
@@ -10,6 +11,78 @@ from .wps_detection import (
     get_summary_stats, get_fails_by_mac, get_timeline_data,
     plot_summary, get_vendor, BLOCK_THRESHOLD, run_full_analysis,
 )
+from .models import Device, WPSAttackEvent
+
+
+def _sync_to_db(df, blocked: set):
+    """
+    Синхронизирует результаты анализа с базой данных.
+    Вызывается автоматически при каждом обновлении кэша.
+    Создаёт/обновляет Device и WPSAttackEvent без дубликатов.
+    """
+    if df is None or df.empty:
+        return
+
+    fails_by_mac: dict[str, int] = (
+        df[df['success'] == False]
+        .groupby('mac')
+        .size()
+        .to_dict()
+    )
+
+    device_map: dict[str, Device] = {}
+
+    for mac, fail_count in fails_by_mac.items():
+        mac_upper = mac.upper()
+        status = 'blocked' if mac_upper in blocked else (
+            'suspicious' if fail_count >= 2 else 'safe'
+        )
+        vendor = get_vendor(mac_upper)
+
+        device, created = Device.objects.get_or_create(
+            mac_address=mac_upper,
+            defaults={
+                'vendor': vendor,
+                'status': status,
+                'failed_attempts': fail_count,
+            },
+        )
+        if not created:
+            device.failed_attempts = max(device.failed_attempts, fail_count)
+            device.vendor = vendor or device.vendor
+            device.status = status
+            device.save(update_fields=['failed_attempts', 'vendor', 'status'])
+
+        device_map[mac_upper] = device
+
+    for _, row in df[df['success'] == False].iterrows():
+        mac_upper = row['mac'].upper()
+        device = device_map.get(mac_upper)
+        if not device:
+            continue
+
+        raw_ts = row.get('timestamp', '')
+        try:
+            ts = datetime.fromisoformat(str(raw_ts))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            ts = datetime.now(tz=timezone.utc)
+
+        pin = str(row.get('pin_tried', ''))
+        ssid = str(row.get('ssid', ''))
+
+        WPSAttackEvent.objects.get_or_create(
+            device=device,
+            timestamp=ts,
+            pin_tried=pin,
+            defaults={
+                'event_type': 'pin_attempt',
+                'target_bssid': mac_upper,
+                'target_essid': ssid,
+                'success': False,
+            },
+        )
 
 
 # ── Кэш результатов анализа (обновляется при каждом запуске сканирования) ──
@@ -33,6 +106,7 @@ def _refresh_cache():
     # Автоматически сохраняем 2.json при каждом обновлении кэша (из ЛР_2)
     if not df.empty:
         save_failed_attempts(df)
+        _sync_to_db(df, blocked)
 
     # Таблица для отображения
     table_rows = []
