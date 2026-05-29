@@ -9,13 +9,14 @@ import json
 import os
 import tempfile
 
+from django.contrib.auth.models import User
 from django.test import TestCase, Client
 from django.urls import reverse
 
 from wps_detector.wps_detection import (
     load_attempts, analyze, _resettable_fails,
     save_failed_attempts, is_valid_mac, get_vendor,
-    get_summary_stats, BLOCK_THRESHOLD,
+    get_summary_stats, BLOCK_THRESHOLD, WINDOW_SECONDS,
 )
 
 # Группа 1. Модульные тесты алгоритмов (wps_detection.py)
@@ -85,14 +86,17 @@ class AnalyzeTests(TestCase):
         self.assertTrue(fails.empty)
         self.assertEqual(blocked, set())
 
-    def test_block_threshold(self):
-        """Устройство блокируется после превышения BLOCK_THRESHOLD неудач."""
+    def test_block_threshold_within_window(self):
+        """
+        Устройство блокируется при >= BLOCK_THRESHOLD неудачах
+        в рамках скользящего окна WINDOW_SECONDS секунд.
+        Попытки через 1 сек — все укладываются в окно 10 сек.
+        """
         attempts = [
             {"mac": "AA:BB:CC:11:22:33", "ssid": "X", "pin_tried": str(i),
              "timestamp": f"2025-01-01T10:00:{i:02d}", "success": False}
             for i in range(BLOCK_THRESHOLD + 1)
         ]
-        # добавим второй MAC — иначе groupby в pandas даёт DataFrame
         attempts.append({"mac": "11:22:33:44:55:66", "ssid": "Y",
                          "pin_tried": "0", "timestamp": "2025-01-01T11:00:00",
                          "success": True})
@@ -106,6 +110,25 @@ class AnalyzeTests(TestCase):
             {"mac": "AA:BB:CC:11:22:33", "ssid": "X", "pin_tried": "1",
              "timestamp": "2025-01-01T10:00:00", "success": False},
         ]
+        _, _, blocked = analyze(attempts)
+        self.assertNotIn("AA:BB:CC:11:22:33", blocked)
+
+    def test_no_block_when_fails_spread_beyond_window(self):
+        """
+        Устройство НЕ блокируется, если >= BLOCK_THRESHOLD неудач
+        есть суммарно, но никогда не укладываются в окно WINDOW_SECONDS сек.
+        Попытки через (WINDOW_SECONDS + 5) сек — каждая в своём окне.
+        """
+        step = WINDOW_SECONDS + 5
+        attempts = [
+            {"mac": "AA:BB:CC:11:22:33", "ssid": "X", "pin_tried": str(i),
+             "timestamp": f"2025-01-01T10:{i * step // 60:02d}:{i * step % 60:02d}",
+             "success": False}
+            for i in range(BLOCK_THRESHOLD + 1)
+        ]
+        attempts.append({"mac": "11:22:33:44:55:66", "ssid": "Y",
+                         "pin_tried": "0", "timestamp": "2025-01-01T12:00:00",
+                         "success": True})
         _, _, blocked = analyze(attempts)
         self.assertNotIn("AA:BB:CC:11:22:33", blocked)
 
@@ -141,9 +164,18 @@ class DashboardViewTests(TestCase):
 
     def setUp(self):
         self.client = Client()
+        self.user = User.objects.create_user(username="testuser", password="testpass123")
+        self.client.login(username="testuser", password="testpass123")
+
+    def test_dashboard_redirects_anonymous(self):
+        """Анонимный запрос перенаправляется на страницу входа."""
+        anon = Client()
+        response = anon.get(reverse('wps_detector:dashboard'))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/login/', response['Location'])
 
     def test_dashboard_returns_200(self):
-        """Главная страница отвечает HTTP 200 OK."""
+        """Авторизованный пользователь получает HTTP 200 OK."""
         response = self.client.get(reverse('wps_detector:dashboard'))
         self.assertEqual(response.status_code, 200)
 
@@ -158,6 +190,8 @@ class ChartApiTests(TestCase):
 
     def setUp(self):
         self.client = Client()
+        self.user = User.objects.create_user(username="testuser2", password="testpass123")
+        self.client.login(username="testuser2", password="testpass123")
 
     def test_status_pie_returns_json(self):
         response = self.client.get(reverse('wps_detector:chart_status_pie'))
@@ -190,6 +224,10 @@ class HttpsMigrationTests(TestCase):
     Тесты подтверждают, что миграция приложения с HTTP на HTTPS
     (требование ЛР_8) не нарушает ранее работавших функций.
     """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser3", password="testpass123")
+        self.client.login(username="testuser3", password="testpass123")
 
     def test_secure_proxy_ssl_header_configured(self):
         """Заголовок X-Forwarded-Proto обрабатывается прокси."""

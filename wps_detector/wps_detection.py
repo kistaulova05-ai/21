@@ -21,6 +21,7 @@ import pandas as pd
 # ──────────────────────────────────────────────────────────────
 
 BLOCK_THRESHOLD = int(os.environ.get("BLOCK_THRESHOLD", "5"))
+WINDOW_SECONDS  = int(os.environ.get("WINDOW_SECONDS", "10"))   # скользящее окно детектирования
 LOG_FILE        = "1.json"
 FAILED_LOG_FILE = "2.json"
 CHART_FILE      = os.path.join(os.path.dirname(os.path.dirname(__file__)), "report.png")
@@ -56,12 +57,16 @@ def _resettable_fails(success_series):
 
 def analyze(attempts: list):
     """
-    Анализ попыток подключения (из ЛР_2).
+    Анализ попыток подключения.
+
+    Блокировка по скользящему окну: если устройство совершило
+    >= BLOCK_THRESHOLD неудачных попыток за любые WINDOW_SECONDS секунд —
+    оно считается атакующим и блокируется.
 
     Возвращает (df, fails, blocked):
       df      – DataFrame с колонками mac, ssid, pin_tried, timestamp, Статус, Блок
-      fails   – Series: mac → число неудач
-      blocked – set MAC-адресов, превысивших порог
+      fails   – Series: mac → общее число неудачных попыток
+      blocked – set MAC-адресов, заблокированных по окну
     """
     if not attempts:
         empty = pd.DataFrame(columns=["mac", "ssid", "pin_tried", "timestamp", "success"])
@@ -70,30 +75,38 @@ def analyze(attempts: list):
     df = pd.DataFrame(attempts)
     df["Статус"] = df["success"].map({True: "УСПЕШНО", False: "НЕУДАЧА"})
     df = df.sort_values("timestamp").reset_index(drop=True)
+    df["_ts"] = pd.to_datetime(df["timestamp"])
 
+    # ── Скользящее окно WINDOW_SECONDS сек ────────────────────────
+    blocked = set()
+    fails_df = df[df["success"] == False]
+    for mac, group in fails_df.groupby("mac"):
+        times = group["_ts"].sort_values().values          # numpy datetime64[]
+        window = np.timedelta64(WINDOW_SECONDS, "s")
+        for i in range(len(times)):
+            count = int(((times >= times[i]) & (times <= times[i] + window)).sum())
+            if count >= BLOCK_THRESHOLD:
+                blocked.add(mac)
+                break
+
+    # fail_so_far — счётчик с обнулением (для отображения в таблице)
     df["fail_so_far"] = df.groupby("mac", group_keys=False).apply(
         lambda g: pd.Series(_resettable_fails(g["success"]), index=g.index),
         include_groups=False
     )
 
-    df["Блок"] = df["fail_so_far"].apply(
-        lambda x: "ЗАБЛОКИРОВАН" if x >= BLOCK_THRESHOLD else "-"
+    df["Блок"] = df["mac"].apply(
+        lambda m: "ЗАБЛОКИРОВАН" if m in blocked else "-"
     )
 
     fails = (
-        df[df["success"] == False]
+        fails_df
         .groupby("mac")
         .size()
         .rename("fail_count")
     )
 
-    blocked = set(
-        df.groupby("mac")["fail_so_far"]
-        .max()
-        .pipe(lambda s: s[s >= BLOCK_THRESHOLD])
-        .index
-    )
-
+    df.drop(columns=["_ts"], inplace=True)
     return df, fails, blocked
 
 
