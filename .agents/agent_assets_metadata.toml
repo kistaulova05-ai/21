@@ -12,3 +12,9 @@ id = "4G_9PoLk0-n_Syuog_w_B"
 uri = "file://ЛР8_WPS_Attack_Detector.docx"
 type = "word_document"
 title = "Отчёт ЛР_8 — Сопровождение ПО (миграция HTTP → HTTPS)"
+
+[[outputs]]
+id = "Kak9B5NrRr9Yr5xXIJWh8"
+uri = "file://Соответствие_ТЗ_WPS_Attack_Detector.docx"
+type = "word_document"
+title = "Отчёт о соответствии ТЗ — WPS Attack Detector"
