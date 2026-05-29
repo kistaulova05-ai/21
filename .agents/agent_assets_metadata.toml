@@ -18,3 +18,9 @@ id = "Kak9B5NrRr9Yr5xXIJWh8"
 uri = "file://Соответствие_ТЗ_WPS_Attack_Detector.docx"
 type = "word_document"
 title = "Отчёт о соответствии ТЗ — WPS Attack Detector"
+
+[[outputs]]
+id = "3A_e1BkBTyUGAl2huZaDt"
+uri = "file://ТЗ_WPS_Attack_Detector.docx"
+type = "word_document"
+title = "Обновлённое ТЗ — WPS Attack Detector (ЛР_1, вариант № 23)"
